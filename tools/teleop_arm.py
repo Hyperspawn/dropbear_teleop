@@ -53,7 +53,11 @@ from dropbear_teleop.teleop.arm_ik import (  # noqa: E402
 )
 from dropbear_teleop.teleop.devices import KeyboardSource, ScriptedSource, VuerXRSource  # noqa: E402
 from dropbear_teleop.teleop.frames import OperatorMapping  # noqa: E402
-from dropbear_teleop.teleop.quest import JointLimiter, QuestSource  # noqa: E402
+from dropbear_teleop.teleop.neck import StewartNeck, rpy_matrix  # noqa: E402
+from dropbear_teleop.teleop.quest import JointLimiter, QuestSource, clamp_head  # noqa: E402
+
+REST_MAX_VEL, REST_MAX_ACC = 1.5, 10.0  # semantic joints [rad/s, rad/s^2]: the walk back to rest is gentler than following a hand
+NECK_MAX_VEL, NECK_MAX_ACC = 0.04, 0.4  # each lead screw [m/s, m/s^2]: a head turn of 20 deg (about 8 mm of screw) in ~0.3 s
 from dropbear_teleop.teleop.recorder import SessionRecorder, pose7  # noqa: E402
 
 HAND_BODY = {"left": "LH_shoulder_ex_al_interface_1", "right": "RH_shoulder_ex_al_interface_1"}
@@ -403,6 +407,14 @@ def main(argv=None) -> int:
         dt_step = decim * args.tick_dt
         q_des_prev = None
         limiter = JointLimiter(args.max_joint_vel, args.max_joint_acc, dt_step) if args.device == "quest" else None
+        rest_limiter = JointLimiter(REST_MAX_VEL, REST_MAX_ACC, dt_step)
+        going_to_rest = False  # B or Y: both arms back to the rest pose, then grips work again from there
+        # the neck (quest only): six lead screws from the Stewart inverse kinematics, smoothed per screw
+        neck = StewartNeck() if args.device == "quest" else None
+        neck_limiter = JointLimiter(NECK_MAX_VEL, NECK_MAX_ACC, dt_step, n=6)
+        neck_level = neck.screw_targets(np.eye(3)) if neck is not None else None
+        neck_goal = neck_level
+        neck_q = (np.asarray(st.neck.q, dtype=float) if st is not None and st.neck is not None else np.zeros(6))
         while not stop["flag"]:
             if args.clock == "sim":
                 while True:
@@ -478,7 +490,7 @@ def main(argv=None) -> int:
             # is still moving in; the arms only follow once TELEOP begins)
             tt = t - t_teleop0 if phase == "teleop" else 0.0
             if isinstance(dev, QuestSource):
-                dev.armed = phase == "teleop"
+                dev.armed = phase == "teleop" and not going_to_rest
                 dev.robot_wrists = lambda: ik.fk_both(q_cmd10)
             targets = dev.get(tt) if (phase == "teleop" or args.device != "scripted") else None
             key_events = keys.get(tt).events if keys is not None else []
@@ -488,6 +500,12 @@ def main(argv=None) -> int:
                     tracking = True
                 elif ev == "toggle":
                     tracking = not tracking
+                elif ev == "rest" and phase == "teleop" and not going_to_rest:
+                    going_to_rest = True
+                    rest_limiter.stop()
+                    if limiter is not None:
+                        limiter.stop()
+                    print(f"[teleop] t={t:.2f}s arms going back to rest", flush=True)
                 elif ev == "stop":
                     stop["flag"] = True
                 elif ev == "calibrate" and isinstance(dev, VuerXRSource):
@@ -502,7 +520,13 @@ def main(argv=None) -> int:
                     for k, side in enumerate(SIDES):
                         if getattr(targets, side) is None:
                             ik.q_prev[side] = ik.chains[side].clip(q_cmd10[5 * k:5 * k + 5])
-                if tracking and targets.valid:
+                if going_to_rest:
+                    q_cmd10 = rest_limiter.step(q_cmd10, q_rest10)
+                    if np.abs(q_rest10 - q_cmd10).max() < 1e-3:
+                        q_cmd10 = q_rest10.copy()
+                        ik.reset(q_rest10)
+                        going_to_rest = False
+                elif tracking and targets.valid:
                     # no branch switching under a live operator: a restart can jump the arm to another solution
                     ik_res = ik.solve(targets.left, targets.right, max_iters=args.ik_iters,
                                       restarts="none" if limiter else "light",
@@ -535,10 +559,18 @@ def main(argv=None) -> int:
             q_des_prev = q_des22.copy()
             cmd = LowCmd(tick=st.tick)
             cmd.motor = MotorCmdBlock.from_arrays(motors.NUM_MOTORS, q=q_des22, dq=dq22, tau=tau22, kp=kp, kd=kd)
+            if neck is not None:
+                if phase != "teleop" or going_to_rest:
+                    neck_goal = neck_level
+                elif targets is not None and targets.head is not None:
+                    ext, _kept = neck.limit(*clamp_head(targets.head))
+                    neck_goal = -ext
+                neck_q = neck_limiter.step(neck_q, neck_goal)
+                cmd.neck = MotorCmdBlock.from_arrays(motors.NUM_NECK, q=neck_q)
             pub.Write(cmd)
             t_tx_ns = time.perf_counter_ns()
             if isinstance(dev, QuestSource):
-                dev.publish(phase, st, ik_res, ik.fk_both(q_cmd10), ik.torso_origin_root)
+                dev.publish("home" if going_to_rest else phase, st, ik_res, ik.fk_both(q_cmd10), ik.torso_origin_root)
             last_cmd, last_pub = cmd, time.perf_counter()
             steps += 1
             # ---------------------------------------------------------------- record
@@ -575,6 +607,7 @@ def main(argv=None) -> int:
             if isinstance(dev, QuestSource):
                 dev.armed = False
             q_home_from = q_cmd10.copy()
+            neck_home_from = neck_q.copy() if neck is not None else None
             t_h0 = (st.tick - t0_tick) * args.tick_dt
             last_tick = st.tick
             home_rx = time.perf_counter()
@@ -615,6 +648,8 @@ def main(argv=None) -> int:
                 cmd = LowCmd(tick=st.tick)
                 cmd.motor = MotorCmdBlock.from_arrays(motors.NUM_MOTORS, q=ik.motor22(m10, q_stand22), tau=tau22,
                                                       kp=kp, kd=kd)
+                if neck_home_from is not None:  # the head comes down to the bottom of its travel, where the real one rests
+                    cmd.neck = MotorCmdBlock.from_arrays(motors.NUM_NECK, q=(1.0 - a) * neck_home_from)
                 pub.Write(cmd)
                 last_cmd, last_pub = cmd, time.perf_counter()
                 if isinstance(dev, QuestSource):

@@ -1,4 +1,5 @@
 # this machine
+.headset
 .venv*/
 .locks/
 .cache/

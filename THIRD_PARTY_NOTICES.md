@@ -10,6 +10,7 @@ It builds on the following; their own licenses apply to those parts.
 |---|---|---|---|
 | three.js 0.160.0 | `tools/quest_web/vendor/three/` | MIT (`LICENSE` there) | the page's 3D view; unmodified files from the npm package |
 | televuer (Unitree) | `source/dropbear_teleop/teleop/` | MIT | adapted constants / transforms (`third_party/televuer_NOTICE.md`) |
+| Satoshi (Indian Type Foundry, Fontshare) | `tools/quest_web/fonts/` | ITF Free Font License (`FFL.txt` there) | the page's typeface |
 
 ## Installed separately (`requirements/`)
 

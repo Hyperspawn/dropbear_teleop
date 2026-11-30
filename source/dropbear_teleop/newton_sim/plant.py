@@ -143,6 +143,7 @@ class PlantConfig:
     diag_axis_overrides: tuple[tuple[str, str], ...] = ()
     usd_fixes: bool = True
     authored_ankle_tierods: bool | None = None
+    authored_neck: bool | None = None
     motor_profile: str | None = None
     """``None``: legacy motors (plain PD clipped to ``motors.EFFORT_LIMIT``, legacy armature). An ``hw_*`` actuator
     profile (``robots.hw_motor_specs.HW_PROFILE_MAPS``, e.g. ``hw_v1``): the training motor twin, i.e. per-motor
@@ -333,13 +334,14 @@ class DropbearNewtonPlant:
             from .usd_fixes import apply_contract_fixes
 
             fixes = apply_contract_fixes(stage, "/humanoid", ROOT_BODY_LABEL,
-                                         authored_ankle_tierods=cfg.authored_ankle_tierods)
+                                         authored_ankle_tierods=cfg.authored_ankle_tierods, authored_neck=cfg.authored_neck)
             self.report["usd_fixes_contract_0_1"] = fixes
             self.report["authored_ankle_tierods"] = fixes["authored_ankle_tierods"]
             self.log(f"[plant] CONTRACTS 0.1 fixes: deactivated {fixes['deactivated']}, friction->0 on "
                      f"{[f['joint'] for f in fixes['friction']]}, axis {fixes['axis']}, "
                      f"inertia {[f['body'] for f in fixes['inertia']]}; 0.2 spherical ankle tie rods "
-                     f"{[f['joint'] for f in fixes['spherical']]} (authored ankle: {fixes['authored_ankle_tierods']})")
+                     f"{[f['joint'] for f in fixes['spherical']]} (authored ankle: {fixes['authored_ankle_tierods']}); neck balls "
+                     f"{[f['joint'] for f in fixes['neck']]}")
         else:
             self.report["usd_fixes_contract_0_1"] = None
             self.log("[plant] WARNING: raw USD without the CONTRACTS 0.1 fixes")

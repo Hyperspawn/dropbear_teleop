@@ -11,6 +11,21 @@ without a log is marked **UNVERIFIED**.
 
 Moved here from dropbear-wbc. The cited logs stay on the machine that made them.
 
+**2026-11-27, neck:** the robot's head follows the operator's (``QuestSource`` head target -> ``teleop.neck.StewartNeck``
+-> ``LowCmd.neck``, 0.04 m/s and 0.4 m/s^2 per lead screw). The simulator's neck could not move before: the authored legs
+lock their twist and leg 1 lost a top axis to a CAD merge, so the head took 0.3 deg of a 20 deg yaw with the lead screws
+5-7 mm off target and the closures strained 9-13 mm (`tools/check_neck.py` with `DROPBEAR_AUTHORED_NECK=1`). With the
+leg tops made ball joints in memory (`newton_sim/usd_fixes.py`), yaw +-20, pitch +15/-10 and roll +-10 land within
+0.4-1.8 deg, screws within 1.7 mm, closures within 1.4 mm. A simulated session with the operator's head swinging +-23 deg
+(`quest_neck`): the robot's head swung -23.9..+24.5 deg, correlation 0.93 with the operator's, 6.5 deg RMS including the
+smoothing lag. Not checked on the real neck: its motor numbering against the CAD legs and its usable stroke.
+
+**2026-11-26, shoulder fix:** the shoulder X10 rotors (USD bodies `torso_RMD_X10__1_Rotor_1`, `torso_RMD_X10Rotot_1`, turned by the joints
+the USD calls `LH_yaw` / `RH_yaw`) were missing from `ARM_BODIES`, so the page showed the top of each shoulder frozen while the arm swung.
+The simulation itself was right. The other arm joints were checked against the USD: `*_yaw` swings the arm forward and back (axis along the
+robot's y), `*_pitch` raises it out to the side (axis along x, -180..+10 deg), `*_roll` twists the upper arm, then the elbow (four-bar)
+and the wrist roll. `tests/test_teleop_quest.py` now checks that every body an arm joint moves reaches the page.
+
 **Start here for a Meta Quest 3: section 0.** Sections 1-10 describe the older Vuer path and the common pipeline. Gains
 in those sections predate the motion-mode clamp (elbow 600 / 10 is now 500 / 5).
 
@@ -28,7 +43,7 @@ in those sections predate the motion-mode clamp (elbow 600 / 10 is now 500 / 5).
 Dropbear stands about 1 m ahead with its back to you, so your left hand is its left arm. **Hold a grip: that arm follows
 your hand. Let go: it stays.** The robot's hand moves the way yours does in the room, wherever you stand and look. If you
 are in front of the robot when the first grip closes, it mirrors you: the arm on your side follows, and reaching toward it
-reaches toward you (`--no-mirror` turns this off). Left stick moves the robot in the room, right stick turns it, A or X
+reaches toward you (`--no-mirror` turns this off). B or Y sends both arms back to rest; grip again from there. Left stick moves the robot in the room, right stick turns it, A or X
 shows or hides the motor panel. Press both sticks in to stop. The ball at each hand is the tracked point: grey idle, green
 following, red out of reach (let go and re-grip). The same page on the PC shows the robot too; `--record NAME` saves the
 session.
@@ -44,9 +59,9 @@ Why it differs from the Vuer path below:
 | | Vuer path (sections 1-10) | Quest path |
 |---|---|---|
 | Client | Vuer React build, pinned | `tools/quest_web/index.html`: three.js + WebXR, shows the robot in the room |
-| Connection | LAN, TLS certificate, firewall rule | USB, `localhost`: no certificate, nothing listens on the network (`--xr-host` stays 127.0.0.1) |
+| Connection | LAN, TLS certificate, firewall rule | USB or Wi-Fi through `adb reverse` (`--wifi`), `localhost`: no certificate, nothing on the PC listens on the network (`--xr-host` stays 127.0.0.1) |
 | Mapping | calibration pose, start button, head-relative | `ClutchMapping`: hand motion since the grip, per arm, in the room (robot yaw from the page); mirrors when you stand in front |
-| Dead-man | none | the grip; a released grip, a lost controller or data older than 0.25 s holds the arm until a new grip |
+| Dead-man | none | the grip; a released grip, a lost controller or data older than 0.25 s holds the arm. If data returns with the grip still closed, the arm carries on from there without a jump |
 | IK target | wrist point (0.28-0.41 m shell), scale 0.70 | tool point 0.20 m past the wrist (`--tool-m`; 0.30-0.61 m shell), scale 1.0 |
 | IK branch restarts | light | none: a restart can jump the arm to another solution |
 | Joint limits | velocity 4 rad/s | velocity 4 rad/s + acceleration 30 rad/s^2 (`teleop.quest.JointLimiter`) |
@@ -82,7 +97,10 @@ at the motor), low for a real arm although the simulation holds still: expect to
 
 **Not verified:** nothing here has been run on motors. Real headset: tried by the user on 2026-11-06 (it worked; no numbers
 logged, and the mapping fix and the motor panel came after). Controller tracking quality, frame rate with the 495k-triangle
-robot and USB latency are unmeasured. No arm-torso collision check yet, and at full speed an arm can reach its stops.
+robot and USB and Wi-Fi latency are unmeasured; the Wi-Fi link is only tested against a fake adb so far (`tests/test_headset_link.py`).
+No arm-torso collision check yet, and at full speed an arm can reach its stops. Before real motors: use the cable or a private network
+rather than shared Wi-Fi (adb over the network is not encrypted), consider requiring a fresh grip after a dropout, and make B or Y
+hold-to-run: today one press moves both arms to rest with no grip held, and no collision check on the way.
 
 ## 1. Status at a glance
 
@@ -491,7 +509,7 @@ upper-body targets, as in GR00T-WholeBodyControl / SONIC or unitree_rl_lab's mim
 | `source/dropbear_teleop/teleop/devices.py` | `ScriptedSource`, `KeyboardSource`, `VuerXRSource` (Vuer server process) |
 | `source/dropbear_teleop/teleop/recorder.py` | LeRobot-v2.1-like session writer |
 | `source/dropbear_teleop/teleop/quest.py`, `tools/quest_web/index.html` | Quest device: `ClutchMapping`, `JointLimiter`, page server, the WebXR page |
-| `tools/quest_session.py` | One command: simulated robot + teleop + `adb reverse` |
+| `tools/quest_session.py`, `source/dropbear_teleop/teleop/headset_link.py` | One command: simulated robot + teleop + `adb reverse`; the USB or Wi-Fi link |
 | `tools/sim_quest_client.py`, `tests/test_teleop_quest.py` | Simulated Quest packets; tests |
 | `source/dropbear_teleop/sdk/motor_log.py`, `tools/teleop_gate.py`, `tests/test_teleop_gate.py` | Motor log (append-only, survives a kill) and the arm gate on it |
 | `tools/teleop_arm.py` | The teleop client (loop, phases, recording, analysis) |

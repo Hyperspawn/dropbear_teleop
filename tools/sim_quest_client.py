@@ -69,6 +69,7 @@ async def run(a) -> dict:
                 held = t >= a.grip_at and not (k == 0 and a.release_at <= t < a.regrip_at)
                 pkt[48 + n * k] = 1.0 if held else 0.0
                 pkt[48 + n * k + 4] = 1.0 if a.stop_at <= t < a.stop_at + 0.3 else 0.0
+                pkt[48 + n * k + 3] = 1.0 if k == 1 and a.rest_at <= t < a.rest_at + 0.3 else 0.0  # the B button
             pkt[RX_ROBOT:RX_ROBOT + 3] = a.robot_yaw, a.base_xz[0], a.base_xz[1]
             pkt[-1] = server_t
             try:
@@ -105,6 +106,7 @@ def main() -> int:
     ap.add_argument("--release-at", type=float, default=12.0)
     ap.add_argument("--regrip-at", type=float, default=15.0)
     ap.add_argument("--stop-at", type=float, default=18.0)
+    ap.add_argument("--rest-at", type=float, default=1e9, help="press B: both arms back to rest")
     ap.add_argument("--connect-timeout-s", type=float, default=120.0)
     ap.add_argument("--summary", type=Path, default=None)
     a = ap.parse_args()

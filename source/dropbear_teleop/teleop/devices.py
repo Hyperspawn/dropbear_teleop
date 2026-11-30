@@ -39,6 +39,8 @@ class WristTargets:
         events: discrete operator events since the last call (``"start"``, ``"stop"``, ``"calibrate"``,
             ``"home"``, ``"record"``).
         raw: device-specific extras recorded with the frame (e.g. head pose).
+        head: 3x3 rotation the robot's head should take in the robot frame (identity = looking straight ahead,
+            level), ``None`` = hold the head.
     """
 
     t: float
@@ -48,6 +50,7 @@ class WristTargets:
     valid: bool = True
     events: list = field(default_factory=list)
     raw: dict = field(default_factory=dict)
+    head: np.ndarray | None = None
 
 
 def _smoothstep(x: float) -> float:

@@ -96,9 +96,9 @@ def main() -> int:
                   "--mode", a.xr_sim, "--duration", f"{a.duration + 0.5}", "--stop-at", f"{a.duration - 2.0}",
                   "--summary", str(LOGS / f"xrclient_{tag}.json")]
     if a.quest_sim:
-        from dropbear_teleop.teleop.quest import ARM_BODIES
+        from dropbear_teleop.teleop.quest import MOVING_BODIES
 
-        bridge_cmd[bridge_cmd.index("--sim-bodies") + 1] = ",".join(ARM_BODIES)
+        bridge_cmd[bridge_cmd.index("--sim-bodies") + 1] = ",".join(MOVING_BODIES)
         bridge_cmd += ["--motor-log", str(LOGS / f"quest_{tag}.motorlog")]
         teleop_cmd += ["--xr-port", str(a.xr_port), "--clock", "wall", "--keyboard-backend", "none",
                        "--task", "dropbear arm teleop (simulated Quest)"]

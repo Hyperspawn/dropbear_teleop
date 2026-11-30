@@ -206,13 +206,19 @@ def test_nothing_moves_until_armed():
     assert out.left is None and out.right is None and not q.clutch.engaged("left")
 
 
-def test_stale_data_releases_and_needs_a_new_engage():
+def test_stale_data_holds_the_arm_and_it_carries_on_from_there():
     q, send = _source()
     send(grips=(1.0, 0.0))
     assert q.get(0.0).left is not None
     send(grips=(1.0, 0.0), age=1.0)
     out = q.get(0.0)
     assert out.left is None and not out.valid and not q.clutch.engaged("left")
+    assert q.counts["dropouts"] == 1
+    far = HAND.copy()
+    far[:3, 3] += [0.3, 0.3, 0.3]  # the hand moved during the dropout
+    send(left=far, grips=(1.0, 0.0))
+    np.testing.assert_allclose(q.get(0.0).left, WRIST, atol=1e-9)  # no jump
+    assert q.counts["dropouts"] == 1
 
 
 def test_lost_controller_releases_that_arm_only():
@@ -222,6 +228,36 @@ def test_lost_controller_releases_that_arm_only():
     send(left=None, grips=(1.0, 1.0))
     out = q.get(0.0)
     assert out.left is None and out.right is not None and out.valid
+
+
+def test_b_or_y_asks_for_rest_once_per_press():
+    q, send = _source()
+    n = len(BUTTONS)
+
+    def press(k, value):
+        send()
+        pkt = list(q._shared.rx)
+        pkt[48 + n * k + 3] = value
+        q._shared.rx[:] = pkt
+        return q.get(0.0).events
+
+    assert press(1, 1.0) == ["rest"]  # B
+    assert press(1, 1.0) == []
+    assert press(1, 0.0) == []
+    assert press(0, 1.0) == ["rest"]  # Y
+
+
+def test_rest_releases_the_arms_and_a_held_grip_starts_again_from_rest():
+    q, send = _source()
+    send(grips=(1.0, 0.0))
+    assert q.get(0.0).left is not None
+    q.armed = False  # what the loop does while the arms go to rest
+    send(grips=(1.0, 0.0))
+    assert q.get(0.0).left is None and not q.clutch.engaged("left")
+    q.armed = True
+    far = _moved(HAND, [0.2, 0.2, 0.2])
+    send(left=far, grips=(1.0, 0.0))
+    np.testing.assert_allclose(q.get(0.0).left, WRIST, atol=1e-9)  # from the arm's pose, wherever the hand is now
 
 
 def test_both_sticks_stop_once():
@@ -298,7 +334,12 @@ def test_publish_sends_each_motor_where_the_page_reads_it():
     i = HUD_MOTORS.index("RH_elbow_joint")
     slot = MOTOR_NAMES.index("RH_elbow_joint")
     assert list(tx[TX_HEAD + 3 * i:TX_HEAD + 3 * i + 3]) == [slot, 100.0 + slot, 200.0 + slot]
-    assert TX_BODIES == TX_HEAD + 30 and len(tx) == TX_LEN
+    from dropbear_teleop.teleop.quest import TX_NECK
+
+    assert TX_NECK == TX_HEAD + 30 and TX_BODIES == TX_NECK + 6 and len(tx) == TX_LEN
+    q._shared.meta[3] = 12.5
+    q.publish("teleop", st)
+    assert q._shared.tx[13] == 12.5
 
 
 def test_motors_payload_uses_the_supply():
@@ -346,12 +387,111 @@ def test_only_one_page_drives():
         q.close()
 
 
+def test_every_body_an_arm_joint_moves_is_sent_to_the_page():
+    """Regression, 2026-11-26: the shoulder X10 rotors (bodies named torso_*) were missing, so the page froze them."""
+    import json
+
+    from dropbear_teleop.teleop.quest import HUD_MOTORS, USD_FRAMES
+
+    d = json.loads(USD_FRAMES.read_text(encoding="utf-8"))
+    joints = d["joints"] if isinstance(d["joints"], list) else [dict(v, name=k) for k, v in d["joints"].items()]
+    children: dict = {}
+    for j in joints:
+        if not j.get("excluded") and j.get("enabled", True):
+            children.setdefault(j["body0"], []).append(j["body1"])
+
+    def moved(body):
+        return [body] + [b for c in children.get(body, []) for b in moved(c)]
+
+    for name in HUD_MOTORS:
+        j = next(x for x in joints if x["name"] == name)
+        missing = set(moved(j["body1"])) - set(ARM_BODIES)
+        assert not missing, f"{name} moves {sorted(missing)}, which the page never updates"
+
+
+def test_every_arm_motor_has_a_gauge_on_the_body_it_turns():
+    from dropbear_teleop.teleop.quest import HUD_MOTORS, motors_payload
+
+    p = motors_payload()
+    for m in p["motors"]:
+        g = m["gauge"]
+        assert g and g["body"] in ARM_BODIES, m["name"]
+        assert abs(np.linalg.norm(g["axis"]) - 1.0) < 1e-3 and np.linalg.norm(g["anchor"]) < 0.3
+    assert [m["name"] for m in p["motors"]] == list(HUD_MOTORS)
+
+
+def test_every_body_the_neck_moves_is_sent_to_the_page():
+    import json
+
+    from dropbear_teleop.teleop.quest import MOVING_BODIES, USD_FRAMES
+
+    d = json.loads(USD_FRAMES.read_text(encoding="utf-8"))
+    joints = d["joints"] if isinstance(d["joints"], list) else [dict(v, name=k) for k, v in d["joints"].items()]
+    children: dict = {}
+    for j in joints:
+        if not j.get("excluded") and j.get("enabled", True):
+            children.setdefault(j["body0"], []).append(j["body1"])
+
+    def moved(body):
+        return [body] + [b for c in children.get(body, []) for b in moved(c)]
+
+    for j in joints:
+        if j["name"].startswith("head_Platform_Base_Joint"):
+            for c in children.get(j["body1"], []):
+                assert not set(moved(c)) - set(MOVING_BODIES)
+
+
+def test_head_behind_the_robot_copies_you():
+    from dropbear_teleop.teleop.quest import head_target
+
+    for yaw in (0.0, 0.8, -2.5):
+        look = pose((0, 0, 1.6), rot_z(yaw) @ rot_z(0.3) @ rot_y(0.2))  # you, facing where the robot faces, look left and down
+        np.testing.assert_allclose(head_target(look, yaw, False), rot_z(0.3) @ rot_y(0.2), atol=1e-12)
+
+
+def test_head_in_front_of_the_robot_mirrors_you():
+    from dropbear_teleop.teleop.quest import clamp_head, head_target
+
+    yaw = 0.4  # the robot faces you: you face yaw + pi
+    you = lambda r: pose((0, 0, 1.6), rot_z(yaw + math.pi) @ r)  # noqa: E731
+    np.testing.assert_allclose(head_target(you(np.eye(3)), yaw, True), np.eye(3), atol=1e-12)
+    roll, pitch, turn = clamp_head(head_target(you(rot_z(0.3)), yaw, True))
+    assert turn == pytest.approx(-0.3) and abs(roll) < 1e-9 and abs(pitch) < 1e-9  # you look left: it looks to its right
+    roll, pitch, turn = clamp_head(head_target(you(rot_y(0.15)), yaw, True))
+    assert pitch == pytest.approx(0.15) and abs(turn) < 1e-9  # you look down: it looks down
+
+
+def test_head_limits_hold():
+    from dropbear_teleop.teleop.quest import HEAD_LIMITS_DEG, clamp_head
+
+    roll, pitch, yaw = clamp_head(rot_z(1.2) @ rot_y(0.9))
+    assert yaw == pytest.approx(math.radians(HEAD_LIMITS_DEG["yaw"])) and pitch == pytest.approx(math.radians(HEAD_LIMITS_DEG["pitch_down"]))
+
+
+def test_left_trigger_switches_head_following_and_rest_holds_nothing_new():
+    q, send = _source()
+    n = len(BUTTONS)
+    send()
+    assert q.get(0.0).head is not None and q.head_follow
+    pkt = list(q._shared.rx)
+    pkt[48 + 1] = 1.0
+    q._shared.rx[:] = pkt
+    out = q.get(0.0)
+    assert "head_hold" in out.events and out.head is None and not q.head_follow
+    q.armed = False
+    send()
+    assert q.get(0.0).head is None
+
+
 def test_stand_payload_has_every_arm_body():
     if not STAND_NPZ.exists():
         pytest.skip("standing NPZ not present")
     s = stand_payload()
     assert len(s["names"]) == len(s["p"]) == len(s["q"]) == 90
-    assert set(ARM_BODIES) <= set(s["names"]) and len(ARM_BODIES) == 18
+    assert set(ARM_BODIES) <= set(s["names"]) and len(ARM_BODIES) == 20
+    from dropbear_teleop.teleop.quest import MOVING_BODIES, NECK_BODIES
+
+    assert set(NECK_BODIES) <= set(s["names"]) and len(NECK_BODIES) == 29 and s["arm"] == list(MOVING_BODIES)
     assert "world" in s["names"]
 
 

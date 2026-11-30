@@ -147,6 +147,22 @@ def authored_ankle_requested(explicit: bool | None = None) -> bool:
 def spherical_joint_fixes(authored_ankle_tierods: bool | None = None) -> tuple[str, ...]:
     """The closures to retype to spherical at spawn (empty when the authored ankle is requested)."""
     return () if authored_ankle_requested(authored_ankle_tierods) else SPHERICAL_JOINT_FIXES
+
+
+NECK_TOP_TREE_JOINT: str = "head_Revolute_34"
+"""Leg 1's top joint. The CAD merged the head with leg 1's top universal-joint cross, so one of that joint's two axes
+is missing and only this revolute is left between leg 1 and the head."""
+NECK_TOP_CLOSURES: dict[str, int] = {"head_joint2": 2, "head_joint3": 3, "head_joint4": 4, "head_joint5": 5, "head_joint6": 6}
+"""The welds that close legs 2-6 onto the head (excluded from the articulation), and the leg each one closes."""
+AUTHORED_NECK_ENV: str = "DROPBEAR_AUTHORED_NECK"
+"""``1`` keeps the authored neck joints (opt-out of the neck fix in ``newton_sim.usd_fixes``)."""
+
+
+def authored_neck_requested(explicit: bool | None = None) -> bool:
+    """True if the authored (locked) neck joints should be kept: ``explicit`` wins, else ``$DROPBEAR_AUTHORED_NECK``."""
+    if explicit is not None:
+        return bool(explicit)
+    return os.environ.get(AUTHORED_NECK_ENV, "").strip().lower() in ("1", "true", "yes")
 USD_MOTOR_MAX_JOINT_VELOCITY_RAD_S: float = 10.0
 """``physxJoint:maxJointVelocity`` = 572.96 deg/s authored on the motors; kept (legacy config never overrode it)."""
 
