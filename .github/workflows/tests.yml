@@ -1,0 +1,20 @@
+name: tests
+on:
+  push:
+  pull_request:
+jobs:
+  cpu-unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements/teleop.txt
+      - name: Install teleop dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements/teleop.txt
+      - name: Unit tests (the two Newton kernel tests skip without Warp)
+        run: python -m pytest tests -q
