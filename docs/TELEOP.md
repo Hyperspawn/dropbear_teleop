@@ -102,6 +102,43 @@ No arm-torso collision check yet, and at full speed an arm can reach its stops. 
 rather than shared Wi-Fi (adb over the network is not encrypted), consider requiring a fresh grip after a dropout, and make B or Y
 hold-to-run: today one press moves both arms to rest with no grip held, and no collision check on the way.
 
+### 0.1 Handheld demonstrations: no robot
+
+```bash
+.venv-teleop/Scripts/python.exe tools/handheld_capture.py --name cups --task "move the cup to the plate"
+```
+
+The same page and the same `adb reverse`, but no simulator starts. You hold the controllers and do the task with your own
+hands. **A or X starts an episode, A or X again ends it.** The way you face when an episode starts is the robot's forward.
+The trigger is logged as the gripper (Dropbear has no hands yet, so it is data for later). Both sticks in, or Ctrl-C,
+finishes. The robot on the page stands still; ignore it.
+
+When it stops, `dropbear_teleop.teleop.handheld` turns each episode into Dropbear arm motion offline with the live Quest
+path's pieces: `ClutchMapping` (scale 1.0, 0.20 m tool point), the IK, and `JointLimiter` (4 rad/s, 30 rad/s^2). Each
+episode starts with the hands in front (`forward`: upper arm 40 deg forward, forearm forward), not at the straight-arm
+rest, where a few cm of hand motion already leaves the arm's reach. A controller lost mid-episode holds that arm, and it
+carries on from there when the controller comes back. `--from-log data/handheld/<session>/raw.npz` retargets an old
+capture again (for example after a calibration change).
+
+Output in `data/handheld/<date>_<name>/`: `raw.npz` (every polled packet: head and controller poses, buttons), and a
+LeRobot-v2.1-like dataset in the layout of section 7, one episode per A/X span. `observation.state` is the commanded arm
+angles (10) plus gripper (2) at frame t, `action` the same at t + 1. Nothing is measured: no robot ran. Extras:
+`action.ik_q`, `target.*_wrist`, `ik.pos_err_m`, `handheld.reachable`, `handheld.tracked`, `raw.*` (xyz + quat wxyz).
+`meta/handheld_session.json` has a summary per episode, and the tool prints one line per episode, in this form:
+
+```
+[handheld] episode 0: 12.4 s, left 97% reachable (p95 6.1 mm), right 100% reachable (p95 0.0 mm)
+```
+
+Reachable means the IK puts the tool point within 10 mm of the target (`--reach-tol-mm`), position only. From the
+`forward` start Dropbear's left tool point reaches 100 % of a +-10 cm cube around it, 90 % of +-15 cm and 71 % of
++-20 cm (7^3 grid, one IK solve per point from the start pose). So small table-top motions fit and big reaches do not;
+the summary says which demos to throw away before anyone trains on them.
+
+**Not verified:** no headset capture yet (the retargeting is tested on synthetic packets, `tests/test_handheld.py`).
+No camera stream, so this is not VLA training data yet (section 7). The printed gripper that the controller clips to is
+not designed yet.
+
 ## 1. Status at a glance
 
 | Item | Status | Evidence |
@@ -511,6 +548,7 @@ upper-body targets, as in GR00T-WholeBodyControl / SONIC or unitree_rl_lab's mim
 | `source/dropbear_teleop/teleop/quest.py`, `tools/quest_web/index.html` | Quest device: `ClutchMapping`, `JointLimiter`, page server, the WebXR page |
 | `tools/quest_session.py`, `source/dropbear_teleop/teleop/headset_link.py` | One command: simulated robot + teleop + `adb reverse`; the USB or Wi-Fi link |
 | `tools/sim_quest_client.py`, `tests/test_teleop_quest.py` | Simulated Quest packets; tests |
+| `tools/handheld_capture.py`, `source/dropbear_teleop/teleop/handheld.py`, `tests/test_handheld.py` | Handheld demonstrations: capture with no robot, retarget to the arms, dataset; tests |
 | `source/dropbear_teleop/sdk/motor_log.py`, `tools/teleop_gate.py`, `tests/test_teleop_gate.py` | Motor log (append-only, survives a kill) and the arm gate on it |
 | `tools/teleop_arm.py` | The teleop client (loop, phases, recording, analysis) |
 | `tools/extract_arm_inertia.py` -> `data/teleop/arm_inertia.json` | Arm inertials from the Newton model (CPU) |

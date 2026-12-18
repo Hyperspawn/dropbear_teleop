@@ -120,6 +120,17 @@ A pass on a simulated log means the motion fits the datasheets with the CAD's ma
 backlash, printed-part flex, real masses and how the motor firmware applies its gains are not in it. Results and open points are
 in [docs/TELEOP.md](docs/TELEOP.md), section 0.
 
+## Demonstrations without a robot
+
+```bash
+.venv-teleop/Scripts/python.exe tools/handheld_capture.py --name cups --task "move the cup to the plate"
+```
+
+Same page, no simulator. Hold the controllers and do the task yourself; A or X starts and ends an episode. Each episode is
+turned into Dropbear arm motion with the same clutch, IK and joint limits as live teleop, and saved as a LeRobot-style
+dataset with a note per episode on how much of it Dropbear's arms can reach. Not tried with a headset yet. Details in
+[docs/TELEOP.md](docs/TELEOP.md), section 0.1.
+
 ## Test it without a headset
 
 ```bash
@@ -142,6 +153,7 @@ The second command runs the simulated robot with simulated Quest packets (`tools
 | `tools/quest_web/` | The page the headset opens (`app/`), the robot and carapace models, three.js, the Satoshi typeface |
 | `tools/build_look.py` | Rebuilds `dropbear.glb` and `carapace.glb` from the CAD and the shell project |
 | `source/dropbear_teleop/teleop/quest.py` | The Quest device: grip clutch, mirror, joint limiter, page server |
+| `tools/handheld_capture.py`, `source/dropbear_teleop/teleop/handheld.py` | Demonstrations without a robot: capture, retarget to the arms, dataset |
 | `tools/teleop_arm.py`, `source/dropbear_teleop/teleop/` | Teleop loop, arm IK, gravity feed-forward, recorder |
 | `tools/newton_bridge.py`, `source/dropbear_teleop/newton_sim/` | The simulated robot, speaking the same commands a real robot would |
 | `source/dropbear_teleop/sdk/motor_log.py`, `tools/teleop_gate.py` | The motor log and the gate |
